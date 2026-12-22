@@ -1,0 +1,6 @@
+query	class	shared_kmers	nearest_reference
+known_exact	exact	1.0	ref00
+known_other_strand	reverse_complement	1.0	ref01
+known_trimmed	contained	1.0	ref02
+known_one_sub	near	0.9443	ref03
+novel_exact	exact	1.0	ref06
