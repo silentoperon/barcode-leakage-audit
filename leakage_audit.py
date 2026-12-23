@@ -34,38 +34,51 @@ from pathlib import Path
 
 import numpy as np
 
-__version__ = "1.0.0"
+__version__ = "1.0.1"
 
 K = 32
 NEAR = 0.90
 LADDER = (0.80, 0.90, 0.95, 0.98, 0.99, 1.00)
 CLASSES = ("exact", "reverse_complement", "contained", "near", "clean")
-ENCODE = bytes.maketrans(
-    b"ACGTacgtNn", b"\x00\x01\x02\x03\x00\x01\x02\x03\xff\xff")
+# Every byte that is not one of the four bases maps to 255, so nothing else
+# in a file can be counted as a base.
+ENCODE = bytearray([255]) * 256
+for _base, _code in zip(b"ACGTacgt", (0, 1, 2, 3, 0, 1, 2, 3)):
+    ENCODE[_base] = _code
+ENCODE = bytes(ENCODE)
 COMPLEMENT = bytes.maketrans(b"ACGTacgtNn", b"TGCAtgcaNn")
 
 
-def read_fasta(path):
-    """Names and sequences from a FASTA file, gzipped or not. Upper case."""
-    opener = gzip.open if str(path).endswith(".gz") else open
+def parse_fasta(lines):
+    """Names and sequences from the lines of a FASTA file, as bytes. Upper
+    case. The name is the header up to the first space; a header with
+    nothing on it gives an empty name. Lines before the first header are
+    skipped."""
     names, seqs, name, parts = [], [], None, []
-    with opener(path, "rb") as fh:
-        for line in fh:
-            line = line.strip()
-            if not line:
-                continue
-            if line[:1] == b">":
-                if name is not None:
-                    names.append(name)
-                    seqs.append(b"".join(parts).upper())
-                name = line[1:].split()[0].decode("utf-8", "replace")
-                parts = []
-            else:
-                parts.append(line)
+    for line in lines:
+        line = line.strip()
+        if not line:
+            continue
+        if line[:1] == b">":
+            if name is not None:
+                names.append(name)
+                seqs.append(b"".join(parts).upper())
+            words = line[1:].split()
+            name = words[0].decode("utf-8", "replace") if words else ""
+            parts = []
+        elif name is not None:
+            parts.append(line)
     if name is not None:
         names.append(name)
         seqs.append(b"".join(parts).upper())
     return names, seqs
+
+
+def read_fasta(path):
+    """Names and sequences from a FASTA file, gzipped or not."""
+    opener = gzip.open if str(path).endswith(".gz") else open
+    with opener(path, "rb") as fh:
+        return parse_fasta(fh)
 
 
 def reverse_complement(s):
@@ -105,17 +118,25 @@ def build_index(seqs, k=K):
     return table[order], owner[order]
 
 
-def best_share(query_kmers, table, owner, n_ref):
-    """The reference sharing most k-mers with the query, and the share of
-    the query's k-mers found in it. Nothing shared gives (-1, 0.0)."""
+def shared_counts(query_kmers, table, owner, n_ref):
+    """For every reference, how many of the query's k-mers it holds. None
+    when nothing is shared with any of them."""
     if len(query_kmers) == 0 or len(table) == 0:
-        return -1, 0.0
+        return None
     left = np.searchsorted(table, query_kmers, side="left")
     right = np.searchsorted(table, query_kmers, side="right")
     hits = [owner[a:b] for a, b in zip(left, right) if b > a]
     if not hits:
+        return None
+    return np.bincount(np.concatenate(hits), minlength=n_ref)
+
+
+def best_share(query_kmers, table, owner, n_ref):
+    """The reference sharing most k-mers with the query, and the share of
+    the query's k-mers found in it. Nothing shared gives (-1, 0.0)."""
+    count = shared_counts(query_kmers, table, owner, n_ref)
+    if count is None:
         return -1, 0.0
-    count = np.bincount(np.concatenate(hits), minlength=n_ref)
     best = int(np.argmax(count))
     return best, float(count[best]) / len(query_kmers)
 
@@ -149,10 +170,24 @@ def audit(ref_names, refs, query_names, queries, labels=None, k=K,
             cls.append("reverse_complement")
             partner.append(flipped[s]); share.append(1.0)
         else:
-            best, frac = best_share(canonical_kmers(s, k), table, owner,
-                                    len(refs))
+            kmers = canonical_kmers(s, k)
+            count = shared_counts(kmers, table, owner, len(refs))
+            best, frac = -1, 0.0
+            if count is not None:
+                best = int(np.argmax(count))
+                frac = float(count[best]) / len(kmers)
             rc = reverse_complement(s)
-            inside = s in joined or rc in joined
+            if len(kmers) == 0:
+                # Nothing to go by: search the whole reference text.
+                inside = s in joined or rc in joined
+            else:
+                # A query that lies inside a reference has every one of its
+                # k-mers there, so only references that hold them all can
+                # contain it. This gives the same answer as searching the
+                # whole text and skips that search for every other query.
+                inside = count is not None and any(
+                    s in refs[j] or rc in refs[j]
+                    for j in np.flatnonzero(count == len(kmers)).tolist())
             around = best >= 0 and (refs[best] in s or refs[best] in rc)
             if inside or around:
                 cls.append("contained")

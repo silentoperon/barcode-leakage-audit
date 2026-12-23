@@ -1,6 +1,6 @@
 {
   "tool": "leakage_audit",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "n_references": 12,
   "n_queries": 12,
   "n_reference_kmers": 5388,
