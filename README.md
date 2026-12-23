@@ -9,6 +9,18 @@ themselves in the reference set, in four classes instead of one.
 
 One file, Python 3.9 or later, numpy 1.20 or later. No model, no aligner, no GPU.
 
+## Without installing it
+
+The same file answers at `POST https://silentoperon.com/v1/benchmark/leakage`
+for a benchmark of up to 5,000 records a side, with the two FASTA files sent
+as text. Every answer carries the version and the SHA-256 of the file that
+ran, so it can be held against this repository:
+
+    shasum -a 256 leakage_audit.py
+
+The fields are described at https://silentoperon.com/docs#leakage. A key is
+free at https://silentoperon.com/key. For anything larger, run the file here.
+
 ## What it looks for
 
 A benchmark that asks "which reference is this query nearest to" or "is this
@@ -148,6 +160,10 @@ self-test: passed
   `reverse_complement` or `contained`.
 - All reference k-mers are held in memory: about 12 bytes per distinct k-mer
   per reference.
+- A query shorter than `k`, or one with no k-mer made of A, C, G and T only,
+  is searched for in the whole reference text, which is slow when there are
+  many of them. Every other query is only compared with the references that
+  hold all of its k-mers.
 - The tool counts. A flagged pair can be intended, and whether to remove it
   is for whoever owns the benchmark.
 
